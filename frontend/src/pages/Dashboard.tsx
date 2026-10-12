@@ -81,6 +81,9 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   const [keysSearch, setKeysSearch] = useState('')
   const [keysTypeFilter, setKeysTypeFilter] = useState('')
   const [keysStatusFilter, setKeysStatusFilter] = useState('')
+  const [keysSourceFilter, setKeysSourceFilter] = useState('')
+  // 使用统计按授权来源切换：offline = 离线签发的机器单独统计
+  const [usageSourceFilter, setUsageSourceFilter] = useState<'all' | 'online' | 'offline'>('all')
   const [usageListPage, setUsageListPage] = useState(1)
   const [usageListTotal, setUsageListTotal] = useState(0)
   const [usageDetailPage, setUsageDetailPage] = useState(1)
@@ -337,7 +340,10 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     const size = pageSize ?? usageListPageSize
 
     try {
-      const url = currentProject ? `/api/license/stats?project=${currentProject.code}&page=${page}&page_size=${size}` : `/api/license/stats?page=${page}&page_size=${size}`
+      const sourceParam = usageSourceFilter !== 'all' ? `&source=${usageSourceFilter}` : ''
+      const url = currentProject
+        ? `/api/license/stats?project=${currentProject.code}&page=${page}&page_size=${size}${sourceParam}`
+        : `/api/license/stats?page=${page}&page_size=${size}${sourceParam}`
       const res = await fetch(url, {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('admin_token')}`
@@ -1091,7 +1097,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 <div style={{ marginTop: '32px', paddingTop: '24px', borderTop: '1px dashed #ddd' }}>
                   <div style={styles.resultLabel}>离线授权签发（客户电脑无法联网时使用）：</div>
                   <div style={{ fontSize: '13px', color: '#888', marginBottom: '12px', lineHeight: 1.6 }}>
-                    让客户在桌面端「序列码认证 → 离线授权」导出申请文件，把文件里的机器码填到这里，授权类型用上方选择器。签发后把授权包发给客户，保存为文件导入即可；授权包与该机器绑定，拷到其他电脑无法使用。离线授权到期后需重新签发（离线状态无法远程吊销）。
+                    让客户在桌面端「序列码认证 → 离线授权」生成申请信息（一段 JSON 文本）发给你，把里面的机器码填到这里，授权类型用上方选择器。签发后下载 JSON 文件发给客户，客户在桌面端「导入授权文件」选中即可；授权包与该机器绑定，拷到其他电脑无法使用。离线授权到期后需重新签发（离线状态无法远程吊销）。
                   </div>
                   <div style={{ display: 'flex', gap: '12px', marginBottom: '16px' }}>
                     <input
@@ -1153,11 +1159,36 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               <div style={styles.loading}>加载中...</div>
             ) : stats ? (
               <>
+                {/* 授权来源切换：离线签发的机器单独统计，与是否联网补报无关 */}
+                <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+                  {([
+                    ['all', '全部', (stats.total_by_source?.online || 0) + (stats.total_by_source?.offline || 0)],
+                    ['online', '在线授权', stats.total_by_source?.online || 0],
+                    ['offline', '离线授权', stats.total_by_source?.offline || 0],
+                  ] as const).map(([value, label, count]) => (
+                    <button
+                      key={value}
+                      onClick={() => { setUsageSourceFilter(value); loadStats(1) }}
+                      style={{
+                        padding: '8px 16px',
+                        borderRadius: 6,
+                        border: `1px solid ${usageSourceFilter === value ? '#667eea' : '#e0e0e0'}`,
+                        background: usageSourceFilter === value ? '#667eea' : '#fff',
+                        color: usageSourceFilter === value ? '#fff' : '#333',
+                        cursor: 'pointer',
+                        fontSize: 13
+                      }}
+                    >
+                      {label}（{count}）
+                    </button>
+                  ))}
+                </div>
+
                 {/* 概览卡片 */}
                 <div style={styles.statsGrid}>
                   <div style={styles.statCard}>
                     <div style={styles.statValue}>{stats.total_machines || 0}</div>
-                    <div style={styles.statLabel}>总机器数</div>
+                    <div style={styles.statLabel}>{usageSourceFilter === 'offline' ? '离线授权机器数' : usageSourceFilter === 'online' ? '在线授权机器数' : '总机器数'}</div>
                   </div>
                   <div style={styles.statCard}>
                     <div style={styles.statValue}>{stats.by_country?.length || 0}</div>
@@ -1348,6 +1379,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                             <th style={styles.th}>机器码</th>
                             <th style={styles.th}>IP</th>
                             <th style={styles.th}>位置</th>
+                            <th style={styles.th}>来源</th>
                             <th style={styles.th}>更新时间</th>
                           </tr>
                         </thead>
@@ -1357,6 +1389,15 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                               <td style={styles.td}>{record.machine_code || '-'}</td>
                               <td style={styles.td}>{record.public_ip || '-'}</td>
                               <td style={styles.td}>{[record.country, record.region, record.city].filter(Boolean).join(' ') || '-'}</td>
+                              <td style={styles.td}>
+                                <span style={{
+                                  ...styles.badge,
+                                  backgroundColor: record.source === 'offline' ? '#fff7ed' : '#eef',
+                                  color: record.source === 'offline' ? '#f97316' : '#3182ce'
+                                }}>
+                                  {record.source === 'offline' ? '离线' : '在线'}
+                                </span>
+                              </td>
                               <td style={styles.td}>{record.updated_at || '-'}</td>
                             </tr>
                           ))}
@@ -1456,6 +1497,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                           <th style={styles.th}>城市</th>
                           <th style={styles.th}>操作系统</th>
                           <th style={styles.th}>系统版本</th>
+                          <th style={styles.th}>来源</th>
                           <th style={styles.th}>更新时间</th>
                           <th style={styles.th}>操作</th>
                         </tr>
@@ -1479,6 +1521,15 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                             <td style={styles.td}>{record.city}</td>
                             <td style={styles.td}>{record.os_name || '-'}</td>
                             <td style={styles.td}>{record.os_version || '-'}</td>
+                            <td style={styles.td}>
+                              <span style={{
+                                ...styles.badge,
+                                backgroundColor: record.source === 'offline' ? '#fff7ed' : '#eef',
+                                color: record.source === 'offline' ? '#f97316' : '#3182ce'
+                              }}>
+                                {record.source === 'offline' ? '离线' : '在线'}
+                              </span>
+                            </td>
                             <td style={styles.td}>{record.updated_at}</td>
                             <td style={styles.td}>
                               <button
@@ -1807,8 +1858,17 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     <option value="unbound">未激活</option>
                     <option value="revoked">已撤销</option>
                   </select>
+                  <select
+                    value={keysSourceFilter}
+                    onChange={(e) => setKeysSourceFilter(e.target.value)}
+                    style={{ ...styles.filterInput, width: '120px' }}
+                  >
+                    <option value="">全部来源</option>
+                    <option value="online">在线激活</option>
+                    <option value="offline">离线签发</option>
+                  </select>
                   <button
-                    onClick={() => { setKeysSearch(''); setKeysTypeFilter(''); setKeysStatusFilter('') }}
+                    onClick={() => { setKeysSearch(''); setKeysTypeFilter(''); setKeysStatusFilter(''); setKeysSourceFilter('') }}
                     style={{ padding: '10px 16px', border: '1px solid #e0e0e0', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 13 }}
                   >
                     重置
@@ -1820,11 +1880,12 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                       k.license_key?.toLowerCase().includes(keysSearch.toLowerCase()) ||
                       k.machine_code?.toLowerCase().includes(keysSearch.toLowerCase())
                     const matchType = !keysTypeFilter || k.license_type === keysTypeFilter
+                    const matchSource = !keysSourceFilter || (k.source || 'online') === keysSourceFilter
                     let matchStatus = true
                     if (keysStatusFilter === 'bound') matchStatus = k.bound && !k.revoked
                     else if (keysStatusFilter === 'unbound') matchStatus = !k.bound && !k.revoked
                     else if (keysStatusFilter === 'revoked') matchStatus = k.revoked
-                    return matchSearch && matchType && matchStatus
+                    return matchSearch && matchType && matchSource && matchStatus
                   }).length > 0 ? (
                     <>
                       <table style={styles.table}>
@@ -1832,6 +1893,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                           <tr>
                             <th style={styles.th}>许可证</th>
                             <th style={styles.th}>类型</th>
+                            <th style={styles.th}>来源</th>
                             <th style={styles.th}>状态</th>
                             <th style={styles.th}>绑定机器</th>
                             <th style={styles.th}>到期时间</th>
@@ -1845,11 +1907,12 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                             k.license_key?.toLowerCase().includes(keysSearch.toLowerCase()) ||
                             k.machine_code?.toLowerCase().includes(keysSearch.toLowerCase())
                           const matchType = !keysTypeFilter || k.license_type === keysTypeFilter
+                          const matchSource = !keysSourceFilter || (k.source || 'online') === keysSourceFilter
                           let matchStatus = true
                           if (keysStatusFilter === 'bound') matchStatus = k.bound && !k.revoked
                           else if (keysStatusFilter === 'unbound') matchStatus = !k.bound && !k.revoked
                           else if (keysStatusFilter === 'revoked') matchStatus = k.revoked
-                          return matchSearch && matchType && matchStatus
+                          return matchSearch && matchType && matchSource && matchStatus
                         }).map((k) => (
                           <tr key={k.id} style={styles.tr}>
                             <td style={styles.td}>
@@ -1857,6 +1920,15 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                             </td>
                             <td style={styles.td}>
                               {k.license_type === 'year' ? '年度' : k.license_type === 'permanent' ? '永久' : k.license_type === 'custom' ? '自定义' : k.license_type === 'trial' ? '试用' : k.license_type}
+                            </td>
+                            <td style={styles.td}>
+                              <span style={{
+                                ...styles.badge,
+                                backgroundColor: k.source === 'offline' ? '#fff7ed' : '#eef',
+                                color: k.source === 'offline' ? '#f97316' : '#3182ce'
+                              }}>
+                                {k.source === 'offline' ? '离线签发' : '在线激活'}
+                              </span>
                             </td>
                             <td style={styles.td}>
                               <span style={{
@@ -1980,6 +2052,10 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 <div style={styles.statCard}>
                   <div style={styles.statValue}>{keysStats.revoked || 0}</div>
                   <div style={styles.statLabel}>已撤销</div>
+                </div>
+                <div style={styles.statCard}>
+                  <div style={styles.statValue}>{keysStats.by_source?.find((s: any) => (s.source || 'online') === 'offline')?.count || 0}</div>
+                  <div style={styles.statLabel}>离线签发</div>
                 </div>
               </div>
             )}

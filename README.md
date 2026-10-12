@@ -358,9 +358,9 @@ GLY-eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3MDk4MzIwMDAsImp0aSI6IjEyMzQ1Njc4LTEyMzQtMTI
 客户（无网电脑）                      管理员（授权后台）
 ──────────────                      ──────────────
 桌面端「序列码认证」
- → 离线授权 → 第 1 步：导出申请文件
- （JSON，含 app / machine_code /
-   app_version）
+ → 离线授权 → 第 1 步：生成申请信息
+ （JSON 文本，含 app / machine_code /
+   app_version，复制发给客服）
       ──── 微信等途径发给 ────→     生成许可证页 → 底部「离线授权签发」
                                     填入客户机器码 + 选择授权类型
                                     → 签发 → 下载 JSON 文件
@@ -374,7 +374,8 @@ GLY-eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3MDk4MzIwMDAsImp0aSI6IjEyMzQ1Njc4LTEyMzQtMTI
 
 「生成许可证」页底部「离线授权签发」：
 
-1. 让客户发来申请文件，把里面的 `machine_code`（64 位十六进制）填入表单；
+1. 让客户把桌面端生成的申请信息（JSON 文本）发来，把里面的
+   `machine_code`（64 位十六进制）填入表单；
 2. 授权类型复用页面上方的选择器（年度/永久/自定义；自定义需设置到期时间）；
 3. 点「签发离线授权包」→「下载 JSON 文件」发给客户。
 
@@ -401,7 +402,7 @@ GLY-eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3MDk4MzIwMDAsImp0aSI6IjEyMzQ1Njc4LTEyMzQtMTI
   字段都会验签失败；私钥只在授权服务器上。
 - **不可跨机**：客户端严格比对 JWT 中的 `mc` 与本机硬件指纹算出的机器码，
   授权包拷到其他电脑无法导入；换机 = 用新机器的机器码重新签发。
-- **申请文件不防伪**：申请文件是普通 JSON 无签名，本质是「客户自报的机器
+- **申请信息不防伪**：申请信息是普通 JSON 文本无签名，本质是「客户自报的机器
   码」，无法验证真出自那台机器；控制点在签发环节（为哪个码签、签几份由
   管理员决定）。
 - **离线有效期校验**：无 NTP 时客户端回退本地时钟，并记录时间高水位防回拨

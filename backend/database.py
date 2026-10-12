@@ -328,6 +328,7 @@ async def init_db():
                 activated_at TEXT,
                 expires_at TEXT,
                 revoked INTEGER DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'online',
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now'))
             )
@@ -344,6 +345,20 @@ async def init_db():
             await db.execute("ALTER TABLE license_keys ADD COLUMN bound INTEGER DEFAULT 0")
         except:
             pass
+
+        # 授权来源（online 在线激活 / offline 离线签发）。统计按授权来源分组：
+        # 离线签发的机器即使后来恢复联网上报，也始终归入离线统计
+        try:
+            await db.execute("ALTER TABLE license_keys ADD COLUMN source TEXT NOT NULL DEFAULT 'online'")
+        except:
+            pass
+
+        # 存量离线签发的记录回填：在线激活必写 activated_at，解绑会同时清掉
+        # bound，bound=1 且 activated_at 为空只可能是离线签发
+        await db.execute(
+            """UPDATE license_keys SET source = 'offline'
+               WHERE source = 'online' AND bound = 1 AND activated_at IS NULL"""
+        )
 
         # Usage logs table
         await db.execute("""
@@ -711,10 +726,13 @@ async def create_offline_license(license_type: str, project: str, machine_code: 
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
         await db.execute(
-            "UPDATE license_keys SET machine_code = ?, bound = 1 WHERE license_key = ?",
+            "UPDATE license_keys SET machine_code = ?, bound = 1, source = 'offline' WHERE license_key = ?",
             (machine_code, license_key),
         )
         await db.commit()
+
+    # 离线签发不走 activate 接口，补一条审计日志便于回溯
+    await log_usage(machine_code, "offline_issue", license_key)
 
     auth_code = encode_auth_code(license_key, license_type, final_expires, project=project, mc=machine_code)
     return {
@@ -787,7 +805,7 @@ async def get_all_license_keys(project: str = None, page: int = 1, page_size: in
             ) as cursor:
                 total = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT id, license_key, license_type, project, machine_code, bound, activated_at, expires_at, revoked, created_at, updated_at
+                """SELECT id, license_key, license_type, project, machine_code, bound, activated_at, expires_at, revoked, created_at, updated_at, source
                    FROM license_keys WHERE project = ? ORDER BY created_at DESC LIMIT ? OFFSET ?""",
                 (project, page_size, offset)
             ) as cursor:
@@ -796,7 +814,7 @@ async def get_all_license_keys(project: str = None, page: int = 1, page_size: in
             async with db.execute("SELECT COUNT(*) FROM license_keys") as cursor:
                 total = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT id, license_key, license_type, project, machine_code, bound, activated_at, expires_at, revoked, created_at, updated_at
+                """SELECT id, license_key, license_type, project, machine_code, bound, activated_at, expires_at, revoked, created_at, updated_at, source
                    FROM license_keys ORDER BY created_at DESC LIMIT ? OFFSET ?""",
                 (page_size, offset)
             ) as cursor:
@@ -825,6 +843,7 @@ async def get_all_license_keys(project: str = None, page: int = 1, page_size: in
                 "revoked": bool(r[8]),
                 "created_at": r[9],
                 "updated_at": r[10],
+                "source": r[11] or "online",
                 "auth_code": auth_code
             })
         return {"data": result, "total": total}
@@ -843,6 +862,8 @@ async def get_license_key_stats(project: str = None) -> dict:
                 revoked_keys = (await cursor.fetchone())[0]
             async with db.execute("SELECT license_type, COUNT(*) as count FROM license_keys WHERE project = ? GROUP BY license_type", (project,)) as cursor:
                 by_type = await cursor.fetchall()
+            async with db.execute("SELECT source, COUNT(*) as count FROM license_keys WHERE project = ? GROUP BY source", (project,)) as cursor:
+                by_source = await cursor.fetchall()
             by_project = []
         else:
             async with db.execute("SELECT COUNT(*) FROM license_keys") as cursor:
@@ -855,13 +876,16 @@ async def get_license_key_stats(project: str = None) -> dict:
                 by_type = await cursor.fetchall()
             async with db.execute("SELECT project, COUNT(*) as count FROM license_keys GROUP BY project") as cursor:
                 by_project = await cursor.fetchall()
+            async with db.execute("SELECT source, COUNT(*) as count FROM license_keys GROUP BY source") as cursor:
+                by_source = await cursor.fetchall()
 
         return {
             "total": total_keys,
             "activated": activated_keys,
             "revoked": revoked_keys,
             "by_type": [{"type": r[0], "count": r[1]} for r in by_type],
-            "by_project": [{"project": r[0], "count": r[1]} for r in by_project]
+            "by_project": [{"project": r[0], "count": r[1]} for r in by_project],
+            "by_source": [{"source": r[0] or "online", "count": r[1]} for r in by_source]
         }
 
 
@@ -945,8 +969,13 @@ async def save_usage_reports(reports: List[dict]) -> dict:
         return {"success": True, "count": count}
 
 
-async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 20) -> dict:
-    """Get usage statistics from new tables, optionally filtered by project with pagination"""
+async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 20, source: str = None) -> dict:
+    """Get usage statistics from new tables, optionally filtered by project with pagination.
+
+    source: 按授权来源过滤（'online'/'offline'）。口径是授权来源而非上报行为：
+    当前绑定授权为离线签发的机器永远归入离线统计，与它后来是否联网补报无关；
+    没签发过离线授权的机器归入在线。
+    """
     async with aiosqlite.connect(DATABASE_PATH) as db:
         # Statistics by address triplet fields (Top 10 + Other)
         def aggregate_top10(data):
@@ -958,65 +987,79 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
                 top10.append(('其他', others_sum))
             return top10
 
+        # 授权来源判定子查询：(project, machine_code) 命中一条离线签发的绑定授权
+        offline_exists = """EXISTS (
+                SELECT 1 FROM license_keys lk
+                WHERE lk.project = usage_records.project
+                  AND lk.machine_code = usage_records.machine_code
+                  AND lk.bound = 1 AND lk.source = 'offline')"""
+        source_cond = ""
+        if source == "offline":
+            source_cond = f" AND {offline_exists}"
+        elif source == "online":
+            source_cond = f" AND NOT {offline_exists}"
+
         offset = (page - 1) * page_size
 
         if project:
-            async with db.execute("SELECT COUNT(*) FROM usage_records WHERE project = ?", (project,)) as cursor:
+            async with db.execute(f"SELECT COUNT(*) FROM usage_records WHERE project = ?{source_cond}", (project,)) as cursor:
                 total_machines = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT COUNT(*) FROM usage_records WHERE project = ?""",
+                f"""SELECT COUNT(*) FROM usage_records WHERE project = ?{source_cond}""",
                 (project,)
             ) as cursor:
                 total_count = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT country, COUNT(*) as count FROM usage_records WHERE project = ? AND country != ''
+                f"""SELECT country, COUNT(*) as count FROM usage_records WHERE project = ? AND country != ''{source_cond}
                    GROUP BY country ORDER BY count DESC LIMIT 11""",
                 (project,)
             ) as cursor:
                 by_country_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT region, COUNT(*) as count FROM usage_records WHERE project = ? AND region != ''
+                f"""SELECT region, COUNT(*) as count FROM usage_records WHERE project = ? AND region != ''{source_cond}
                    GROUP BY region ORDER BY count DESC LIMIT 11""",
                 (project,)
             ) as cursor:
                 by_region_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT city, COUNT(*) as count FROM usage_records WHERE project = ? AND city != ''
+                f"""SELECT city, COUNT(*) as count FROM usage_records WHERE project = ? AND city != ''{source_cond}
                    GROUP BY city ORDER BY count DESC LIMIT 11""",
                 (project,)
             ) as cursor:
                 by_city_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT machine_code, public_ip, country, region, city, app_version, os_name, os_version, updated_at
-                   FROM usage_records WHERE project = ? ORDER BY updated_at DESC LIMIT ? OFFSET ?""",
+                f"""SELECT machine_code, public_ip, country, region, city, app_version, os_name, os_version, updated_at,
+                           CASE WHEN {offline_exists} THEN 'offline' ELSE 'online' END as source
+                   FROM usage_records WHERE project = ?{source_cond} ORDER BY updated_at DESC LIMIT ? OFFSET ?""",
                 (project, page_size, offset)
             ) as cursor:
                 recent_records = await cursor.fetchall()
         else:
-            async with db.execute("SELECT COUNT(*) FROM usage_records") as cursor:
+            async with db.execute(f"SELECT COUNT(*) FROM usage_records WHERE 1=1{source_cond}") as cursor:
                 total_machines = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT COUNT(*) FROM usage_records"""
+                f"""SELECT COUNT(*) FROM usage_records WHERE 1=1{source_cond}"""
             ) as cursor:
                 total_count = (await cursor.fetchone())[0]
             async with db.execute(
-                """SELECT country, COUNT(*) as count FROM usage_records WHERE country != ''
+                f"""SELECT country, COUNT(*) as count FROM usage_records WHERE country != ''{source_cond}
                    GROUP BY country ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_country_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT region, COUNT(*) as count FROM usage_records WHERE region != ''
+                f"""SELECT region, COUNT(*) as count FROM usage_records WHERE region != ''{source_cond}
                    GROUP BY region ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_region_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT city, COUNT(*) as count FROM usage_records WHERE city != ''
+                f"""SELECT city, COUNT(*) as count FROM usage_records WHERE city != ''{source_cond}
                    GROUP BY city ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_city_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT machine_code, public_ip, country, region, city, app_version, os_name, os_version, updated_at
-                   FROM usage_records ORDER BY updated_at DESC LIMIT ? OFFSET ?""",
+                f"""SELECT machine_code, public_ip, country, region, city, app_version, os_name, os_version, updated_at,
+                           CASE WHEN {offline_exists} THEN 'offline' ELSE 'online' END as source
+                   FROM usage_records WHERE 1=1{source_cond} ORDER BY updated_at DESC LIMIT ? OFFSET ?""",
                 (page_size, offset)
             ) as cursor:
                 recent_records = await cursor.fetchall()
@@ -1028,33 +1071,33 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
         # Statistics by app_version, os (combined name + version)
         if project:
             async with db.execute(
-                """SELECT app_version, COUNT(*) as count FROM usage_records WHERE project = ? AND app_version != ''
+                f"""SELECT app_version, COUNT(*) as count FROM usage_records WHERE project = ? AND app_version != ''{source_cond}
                    GROUP BY app_version ORDER BY count DESC LIMIT 11""",
                 (project,)
             ) as cursor:
                 by_app_version_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT CASE
+                f"""SELECT CASE
                       WHEN os_version IS NOT NULL AND os_version != '' THEN os_name || ' ' || os_version
                       ELSE os_name
                    END as os_full, COUNT(*) as count
-                   FROM usage_records WHERE project = ? AND os_name != ''
+                   FROM usage_records WHERE project = ? AND os_name != ''{source_cond}
                    GROUP BY os_full ORDER BY count DESC LIMIT 11""",
                 (project,)
             ) as cursor:
                 by_os_raw = await cursor.fetchall()
         else:
             async with db.execute(
-                """SELECT app_version, COUNT(*) as count FROM usage_records WHERE app_version != ''
+                f"""SELECT app_version, COUNT(*) as count FROM usage_records WHERE app_version != ''{source_cond}
                    GROUP BY app_version ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_app_version_raw = await cursor.fetchall()
             async with db.execute(
-                """SELECT CASE
+                f"""SELECT CASE
                       WHEN os_version IS NOT NULL AND os_version != '' THEN os_name || ' ' || os_version
                       ELSE os_name
                    END as os_full, COUNT(*) as count
-                   FROM usage_records WHERE os_name != ''
+                   FROM usage_records WHERE os_name != ''{source_cond}
                    GROUP BY os_full ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_os_raw = await cursor.fetchall()
@@ -1062,9 +1105,32 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
         by_app_version = aggregate_top10(by_app_version_raw)
         by_os = aggregate_top10(by_os_raw)
 
+        # 在线/离线机器数（不受 source 过滤影响，供前端切换标签显示总数）
+        if project:
+            async with db.execute(
+                f"""SELECT SUM(CASE WHEN {offline_exists} THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN NOT {offline_exists} THEN 1 ELSE 0 END)
+                    FROM usage_records WHERE project = ?""",
+                (project,)
+            ) as cursor:
+                src_row = await cursor.fetchone()
+        else:
+            async with db.execute(
+                f"""SELECT SUM(CASE WHEN {offline_exists} THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN NOT {offline_exists} THEN 1 ELSE 0 END)
+                    FROM usage_records"""
+            ) as cursor:
+                src_row = await cursor.fetchone()
+        total_by_source = {
+            "offline": int(src_row[0] or 0) if src_row else 0,
+            "online": int(src_row[1] or 0) if src_row else 0,
+        }
+
         return {
             "total_machines": total_machines,
             "total_count": total_count,
+            "source": source,
+            "total_by_source": total_by_source,
             "by_country": [{"name": r[0], "value": r[1]} for r in by_country],
             "by_region": [{"name": r[0], "value": r[1]} for r in by_region],
             "by_city": [{"name": r[0], "value": r[1]} for r in by_city],
@@ -1080,7 +1146,8 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
                     "app_version": r[5],
                     "os_name": r[6],
                     "os_version": r[7],
-                    "updated_at": r[8]
+                    "updated_at": r[8],
+                    "source": r[9] or "online"
                 }
                 for r in recent_records
             ],

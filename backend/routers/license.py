@@ -74,10 +74,12 @@ async def report_usage(req: BatchReportRequest):
 
 
 @router.get("/stats")
-async def get_stats(project: str = None, page: int = 1, page_size: int = 20, authorization: str = Header(None)):
-    """Get usage statistics (admin only)"""
+async def get_stats(project: str = None, page: int = 1, page_size: int = 20, source: str = None, authorization: str = Header(None)):
+    """Get usage statistics (admin only).
+
+    source: 可选，按授权来源过滤（online/offline），离线签发的机器单独统计"""
     await verify_token(authorization)
-    stats = await db.get_usage_stats(project, page, page_size)
+    stats = await db.get_usage_stats(project, page, page_size, source)
     return {"success": True, "data": stats}
 
 
