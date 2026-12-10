@@ -2363,10 +2363,12 @@ export default function Dashboard({ onLogout }: DashboardProps) {
 const styles: Record<string, React.CSSProperties> = {
   container: {
     display: 'flex',
-    minHeight: '100vh'
+    height: '100vh'
   },
   sidebar: {
     width: '280px',
+    height: '100vh',
+    flexShrink: 0,
     background: 'linear-gradient(180deg, #667eea 0%, #764ba2 100%)',
     padding: '24px',
     display: 'flex',
@@ -2487,6 +2489,8 @@ const styles: Record<string, React.CSSProperties> = {
   },
   main: {
     flex: 1,
+    minHeight: 0,
+    height: '100vh',
     padding: '40px',
     overflowY: 'auto'
   },
