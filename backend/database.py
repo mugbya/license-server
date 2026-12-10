@@ -1129,7 +1129,7 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
         by_region = aggregate_top10(by_region_raw)
         by_city = aggregate_top10(by_city_raw)
 
-        # Statistics by app_version, os (combined name + version)
+        # Statistics by app_version and OS family with version details.
         if project:
             async with db.execute(
                 f"""SELECT app_version, COUNT(*) as count FROM usage_records WHERE project = ? AND app_version != ''{source_cond}
@@ -1137,34 +1137,40 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
                 (project,)
             ) as cursor:
                 by_app_version_raw = await cursor.fetchall()
-            async with db.execute(
-                f"""SELECT CASE
-                      WHEN os_version IS NOT NULL AND os_version != '' THEN os_name || ' ' || os_version
-                      ELSE os_name
-                   END as os_full, COUNT(*) as count
-                   FROM usage_records WHERE project = ? AND os_name != ''{source_cond}
-                   GROUP BY os_full ORDER BY count DESC LIMIT 11""",
-                (project,)
-            ) as cursor:
-                by_os_raw = await cursor.fetchall()
+            os_params = (project,)
+            os_where = "project = ? AND os_name != ''"
         else:
             async with db.execute(
                 f"""SELECT app_version, COUNT(*) as count FROM usage_records WHERE app_version != ''{source_cond}
                    GROUP BY app_version ORDER BY count DESC LIMIT 11"""
             ) as cursor:
                 by_app_version_raw = await cursor.fetchall()
-            async with db.execute(
-                f"""SELECT CASE
-                      WHEN os_version IS NOT NULL AND os_version != '' THEN os_name || ' ' || os_version
-                      ELSE os_name
-                   END as os_full, COUNT(*) as count
-                   FROM usage_records WHERE os_name != ''{source_cond}
-                   GROUP BY os_full ORDER BY count DESC LIMIT 11"""
-            ) as cursor:
-                by_os_raw = await cursor.fetchall()
+            os_params = ()
+            os_where = "os_name != ''"
+
+        async with db.execute(
+            f"""SELECT os_name, COALESCE(NULLIF(os_version, ''), '') as os_version, COUNT(*) as count
+               FROM usage_records WHERE {os_where}{source_cond}
+               GROUP BY os_name, os_version ORDER BY count DESC""",
+            os_params
+        ) as cursor:
+            by_os_raw = await cursor.fetchall()
 
         by_app_version = aggregate_top10(by_app_version_raw)
-        by_os = aggregate_top10(by_os_raw)
+        os_groups = {}
+        for os_name, os_version, count in by_os_raw:
+            family = {"windows": "Windows", "darwin": "Darwin", "linux": "Linux"}.get(os_name.strip().lower(), os_name.strip())
+            version = os_version.strip() or "未提供版本"
+            versions = os_groups.setdefault(family, {})
+            versions[version] = versions.get(version, 0) + count
+        by_os = [
+            {
+                "name": name,
+                "value": sum(versions.values()),
+                "versions": [{"name": version, "value": value} for version, value in sorted(versions.items(), key=lambda item: item[1], reverse=True)],
+            }
+            for name, versions in sorted(os_groups.items(), key=lambda item: sum(item[1].values()), reverse=True)
+        ]
 
         # 在线/离线机器数（不受 source 过滤影响，供前端切换标签显示总数）
         if project:
@@ -1196,7 +1202,7 @@ async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 2
             "by_region": [{"name": r[0], "value": r[1]} for r in by_region],
             "by_city": [{"name": r[0], "value": r[1]} for r in by_city],
             "by_app_version": [{"name": r[0], "value": r[1]} for r in by_app_version],
-            "by_os": [{"name": r[0], "value": r[1]} for r in by_os],
+            "by_os": by_os,
             "recent_records": [
                 {
                     "machine_code": r[0],

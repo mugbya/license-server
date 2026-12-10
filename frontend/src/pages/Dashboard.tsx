@@ -87,6 +87,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   // 使用统计按授权来源切换：offline = 离线签发的机器单独统计
   const [usageSourceFilter, setUsageSourceFilter] = useState<'all' | 'online' | 'offline'>('all')
   const [usageChartPages, setUsageChartPages] = useState<Record<string, { page: number; pageSize: number }>>({})
+  const [selectedOsFamily, setSelectedOsFamily] = useState<string | null>(null)
   const updateUsageChartPage = (key: string, changes: Partial<{ page: number; pageSize: number }>) => {
     setUsageChartPages(current => ({
       ...current,
@@ -727,7 +728,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     })
   }
 
-  const renderUsageChart = (title: string, key: string, data: any[] = []) => {
+  const renderUsageChart = (title: string, key: string, data: any[] = [], onItemClick?: (item: any) => void, onBack?: () => void, detailTitle?: string) => {
     const sortedData = [...data].sort((a, b) => Number(b.value) - Number(a.value))
     const pagination = usageChartPage(key)
     const totalPages = Math.max(1, Math.ceil(sortedData.length / pagination.pageSize))
@@ -737,7 +738,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     return (
       <div key={key} style={{ ...styles.card, flex: 1, minWidth: 360 }}>
         <div style={styles.cardHeader}>
-          <h3 style={styles.cardTitle}>{title}</h3>
+          <h3 style={styles.cardTitle}>{detailTitle || title}</h3>
+          {onBack && <button style={styles.paginationButton} onClick={onBack}>返回系统分类</button>}
         </div>
         {sortedData.length > 0 ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px 12px', minHeight: 250 }}>
@@ -745,8 +747,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie data={sortedData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80}>
-                    {sortedData.map((_: any, index: number) => (
-                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                    {sortedData.map((item: any, index: number) => (
+                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} onClick={() => onItemClick?.(item)} style={onItemClick ? { cursor: 'pointer' } : undefined} />
                     ))}
                   </Pie>
                   <Tooltip />
@@ -759,8 +761,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               </div>
               <div style={{ minHeight: 200 }}>
                 {pageItems.map((item: any, index: number) => (
-                  <div key={`${item.name}-${index}`} title={item.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 4px', borderBottom: '1px solid #f2f2f2' }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#444' }}>{item.name}</span>
+                  <div key={`${item.name}-${index}`} title={item.name} onClick={() => onItemClick?.(item)} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 4px', borderBottom: '1px solid #f2f2f2', cursor: onItemClick ? 'pointer' : undefined }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: onItemClick ? '#4f46e5' : '#444' }}>{item.name}</span>
                     <strong style={{ flexShrink: 0, color: '#333' }}>{item.value}</strong>
                   </div>
                 ))}
@@ -1316,7 +1318,21 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 {/* 系统统计 - 同一行 */}
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                   {renderUsageChart('按版本统计', 'app_version', stats.by_app_version)}
-                  {renderUsageChart('按操作系统统计', 'os', stats.by_os)}
+                  {renderUsageChart(
+                    '按操作系统统计',
+                    'os',
+                    selectedOsFamily
+                      ? (stats.by_os || []).find((item: any) => item.name === selectedOsFamily)?.versions || []
+                      : stats.by_os,
+                    selectedOsFamily ? undefined : (item: any) => {
+                      if (item.versions?.length) {
+                        setSelectedOsFamily(item.name)
+                        updateUsageChartPage('os', { page: 1 })
+                      }
+                    },
+                    selectedOsFamily ? () => setSelectedOsFamily(null) : undefined,
+                    selectedOsFamily ? `按操作系统统计 - ${selectedOsFamily} 版本明细` : undefined
+                  )}
                 </div>
 
                 {/* 最近使用记录 */}
