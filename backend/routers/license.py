@@ -4,7 +4,8 @@ from models import (
     VerifyLicenseRequest,
     CreateLicenseKeyRequest,
     CreateOfflineRequest,
-    BatchReportRequest
+    BatchReportRequest,
+    AnonymousBatchReportRequest,
 )
 from pydantic import BaseModel
 from dependencies import verify_token
@@ -67,10 +68,26 @@ async def verify(request: Request, req: VerifyLicenseRequest, machine_code: str)
 
 @router.post("/report")
 async def report_usage(req: BatchReportRequest):
-    """Receive batch usage reports from client"""
+    """Receive machine-bound usage reports from licensed clients."""
     reports = [r.model_dump() for r in req.reports]
     result = await db.save_usage_reports(reports)
     return {"success": True, "count": result.get("count", 0)}
+
+
+@router.post("/report/anonymous")
+async def report_anonymous_usage(req: AnonymousBatchReportRequest):
+    """Receive anonymous usage reports without machine or serial identifiers."""
+    reports = [r.model_dump() for r in req.reports]
+    result = await db.save_anonymous_usage_reports(reports)
+    return {"success": True, "count": result.get("count", 0)}
+
+
+@router.get("/stats/anonymous")
+async def get_anonymous_stats(project: str = None, page: int = 1, page_size: int = 20, authorization: str = Header(None)):
+    """Get anonymous app usage reports (admin only)."""
+    await verify_token(authorization)
+    stats = await db.get_anonymous_usage_reports(project, page, page_size)
+    return {"success": True, "data": stats}
 
 
 @router.get("/stats")

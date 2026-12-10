@@ -471,6 +471,22 @@ async def init_db():
         except:
             pass
 
+        # Anonymous app usage reports (no machine/device identifier).
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS anonymous_usage_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                public_ip TEXT,
+                country TEXT,
+                region TEXT,
+                city TEXT,
+                app_version TEXT,
+                os_name TEXT,
+                os_version TEXT,
+                reported_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+
         # Projects table
         await db.execute("""
             CREATE TABLE IF NOT EXISTS projects (
@@ -967,6 +983,51 @@ async def save_usage_reports(reports: List[dict]) -> dict:
 
         await db.commit()
         return {"success": True, "count": count}
+
+
+async def save_anonymous_usage_reports(reports: List[dict]) -> dict:
+    """Store anonymous reports independently of machine-bound license usage."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        for report in reports:
+            await db.execute(
+                """INSERT INTO anonymous_usage_reports
+                   (project, public_ip, country, region, city, app_version, os_name, os_version)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    report.get("project", ""),
+                    report.get("public_ip", ""),
+                    report.get("country", ""),
+                    report.get("region", ""),
+                    report.get("city", ""),
+                    report.get("app_version", ""),
+                    report.get("os_name", ""),
+                    report.get("os_version", ""),
+                ),
+            )
+        await db.commit()
+        return {"success": True, "count": len(reports)}
+
+
+async def get_anonymous_usage_reports(project: str = None, page: int = 1, page_size: int = 20) -> dict:
+    """List anonymous reports for the admin dashboard."""
+    page = max(1, page)
+    page_size = min(100, max(1, page_size))
+    offset = (page - 1) * page_size
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        where = " WHERE project = ?" if project else ""
+        params = (project,) if project else ()
+        async with db.execute(f"SELECT COUNT(*) FROM anonymous_usage_reports{where}", params) as cursor:
+            total = (await cursor.fetchone())[0]
+        async with db.execute(
+            f"""SELECT id, project, public_ip, country, region, city, app_version,
+                       os_name, os_version, reported_at
+                FROM anonymous_usage_reports{where}
+                ORDER BY id DESC LIMIT ? OFFSET ?""",
+            (*params, page_size, offset),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    keys = ("id", "project", "public_ip", "country", "region", "city", "app_version", "os_name", "os_version", "reported_at")
+    return {"items": [dict(zip(keys, row)) for row in rows], "total": total, "page": page, "page_size": page_size}
 
 
 async def get_usage_stats(project: str = None, page: int = 1, page_size: int = 20, source: str = None) -> dict:

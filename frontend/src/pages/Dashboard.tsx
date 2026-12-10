@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Key, BarChart3, LogOut, Copy, Check, Plus, RefreshCw, Folder, Edit2, Trash2, X } from 'lucide-react'
-import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts'
 
 const CHART_COLORS = ['#667eea', '#764ba2', '#f97316', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
@@ -18,7 +18,7 @@ interface Project {
 }
 
 export default function Dashboard({ onLogout }: DashboardProps) {
-  const [activeTab, setActiveTab] = useState<'generate' | 'key_list' | 'usage_stats' | 'keys_stats' | 'projects' | 'usage_list' | 'usage_detail'>('generate')
+  const [activeTab, setActiveTab] = useState<'generate' | 'key_list' | 'usage_stats' | 'keys_stats' | 'projects' | 'usage_list' | 'usage_detail' | 'usage_anonymous'>('generate')
   const [activeMenu, setActiveMenu] = useState<'license' | 'stats' | 'usage'>('license')
   const [licenseType, setLicenseType] = useState<'year' | 'permanent' | 'custom'>('year')
   const [customExpiry, setCustomExpiry] = useState('')
@@ -67,6 +67,8 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   // Usage detail records
   const [usageDetail, setUsageDetail] = useState<any[]>([])
   const [isLoadingDetail, setIsLoadingDetail] = useState(false)
+  const [anonymousReports, setAnonymousReports] = useState<any[]>([])
+  const [anonymousReportTotal, setAnonymousReportTotal] = useState(0)
 
   // Usage list filter
   const [usageListFilter, setUsageListFilter] = useState({ machine_code: '', ip: '', country: '', region: '', city: '' })
@@ -84,6 +86,19 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   const [keysSourceFilter, setKeysSourceFilter] = useState('')
   // 使用统计按授权来源切换：offline = 离线签发的机器单独统计
   const [usageSourceFilter, setUsageSourceFilter] = useState<'all' | 'online' | 'offline'>('all')
+  const [usageChartPages, setUsageChartPages] = useState<Record<string, { page: number; pageSize: number }>>({})
+  const updateUsageChartPage = (key: string, changes: Partial<{ page: number; pageSize: number }>) => {
+    setUsageChartPages(current => ({
+      ...current,
+      [key]: { ...{ page: 1, pageSize: 10 }, ...current[key], ...changes }
+    }))
+  }
+  const usageChartPage = (key: string) => usageChartPages[key] || { page: 1, pageSize: 10 }
+  const setUsageSource = (source: 'all' | 'online' | 'offline') => {
+    setUsageSourceFilter(source)
+    setUsageChartPages({})
+    loadStats(1, undefined, source)
+  }
   const [usageListPage, setUsageListPage] = useState(1)
   const [usageListTotal, setUsageListTotal] = useState(0)
   const [usageDetailPage, setUsageDetailPage] = useState(1)
@@ -334,13 +349,14 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     }
   }
 
-  const loadStats = async (page = 1, pageSize?: number) => {
+  const loadStats = async (page = 1, pageSize?: number, sourceOverride?: 'all' | 'online' | 'offline') => {
     setIsLoadingStats(true)
     setError('')
     const size = pageSize ?? usageListPageSize
 
     try {
-      const sourceParam = usageSourceFilter !== 'all' ? `&source=${usageSourceFilter}` : ''
+      const source = sourceOverride ?? usageSourceFilter
+      const sourceParam = source !== 'all' ? `&source=${source}` : ''
       const url = currentProject
         ? `/api/license/stats?project=${currentProject.code}&page=${page}&page_size=${size}${sourceParam}`
         : `/api/license/stats?page=${page}&page_size=${size}${sourceParam}`
@@ -362,6 +378,22 @@ export default function Dashboard({ onLogout }: DashboardProps) {
       setError('网络错误')
     } finally {
       setIsLoadingStats(false)
+    }
+  }
+
+  const loadAnonymousReports = async () => {
+    try {
+      const project = currentProject ? `?project=${encodeURIComponent(currentProject.code)}` : ''
+      const res = await fetch(`/api/license/stats/anonymous${project}`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setAnonymousReports(data.data.items || [])
+        setAnonymousReportTotal(data.data.total || 0)
+      }
+    } catch {
+      setError('获取匿名使用统计失败')
     }
   }
 
@@ -695,6 +727,66 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     })
   }
 
+  const renderUsageChart = (title: string, key: string, data: any[] = []) => {
+    const sortedData = [...data].sort((a, b) => Number(b.value) - Number(a.value))
+    const pagination = usageChartPage(key)
+    const totalPages = Math.max(1, Math.ceil(sortedData.length / pagination.pageSize))
+    const page = Math.min(pagination.page, totalPages)
+    const pageItems = sortedData.slice((page - 1) * pagination.pageSize, page * pagination.pageSize)
+
+    return (
+      <div key={key} style={{ ...styles.card, flex: 1, minWidth: 360 }}>
+        <div style={styles.cardHeader}>
+          <h3 style={styles.cardTitle}>{title}</h3>
+        </div>
+        {sortedData.length > 0 ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px 12px', minHeight: 250 }}>
+            <div style={{ flex: 1, minWidth: 150, height: 250 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={sortedData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={80}>
+                    {sortedData.map((_: any, index: number) => (
+                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div style={{ width: 170, flexShrink: 0, fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: '#666', padding: '6px 4px', borderBottom: '1px solid #eee' }}>
+                <span>名称</span><span>数量</span>
+              </div>
+              <div style={{ minHeight: 200 }}>
+                {pageItems.map((item: any, index: number) => (
+                  <div key={`${item.name}-${index}`} title={item.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '7px 4px', borderBottom: '1px solid #f2f2f2' }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#444' }}>{item.name}</span>
+                    <strong style={{ flexShrink: 0, color: '#333' }}>{item.value}</strong>
+                  </div>
+                ))}
+              </div>
+              {sortedData.length > pagination.pageSize && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingTop: 8 }}>
+                  <button style={page <= 1 ? styles.paginationButtonDisabled : styles.paginationButton} disabled={page <= 1} onClick={() => updateUsageChartPage(key, { page: page - 1 })}>上一页</button>
+                  <span style={{ fontSize: 11, color: '#666', whiteSpace: 'nowrap' }}>{page}/{totalPages}</span>
+                  <button style={page >= totalPages ? styles.paginationButtonDisabled : styles.paginationButton} disabled={page >= totalPages} onClick={() => updateUsageChartPage(key, { page: page + 1 })}>下一页</button>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, paddingTop: 6, color: '#777', fontSize: 11 }}>
+                <span>共 {sortedData.length} 项</span>
+                <select aria-label={`${title}每页条数`} value={pagination.pageSize} onChange={event => updateUsageChartPage(key, { page: 1, pageSize: Number(event.target.value) })} style={{ ...styles.paginationSelect, padding: '3px 4px', fontSize: 11 }}>
+                  {[5, 10, 20].map(size => <option key={size} value={size}>{size}条/页</option>)}
+                </select>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ height: 250 }}><div style={styles.empty}>暂无数据</div></div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div style={styles.container}>
       {/* 侧边栏 */}
@@ -810,6 +902,20 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     }}
                   >
                     使用汇总
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActiveMenu('usage')
+                      setActiveTab('usage_anonymous')
+                      loadAnonymousReports()
+                    }}
+                    style={{
+                      ...styles.subMenuItem,
+                      backgroundColor: activeTab === 'usage_anonymous' ? 'white' : 'transparent',
+                      color: activeTab === 'usage_anonymous' ? '#667eea' : 'rgba(255,255,255,0.7)'
+                    }}
+                  >
+                    匿名使用记录
                   </button>
                   <button
                     onClick={() => {
@@ -1168,7 +1274,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                   ] as const).map(([value, label, count]) => (
                     <button
                       key={value}
-                      onClick={() => { setUsageSourceFilter(value); loadStats(1) }}
+                      onClick={() => setUsageSource(value)}
                       style={{
                         padding: '8px 16px',
                         borderRadius: 6,
@@ -1202,168 +1308,15 @@ export default function Dashboard({ onLogout }: DashboardProps) {
 
                 {/* 地点统计 - 同一行 */}
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                  {/* 按国家统计 */}
-                  <div style={{ ...styles.card, flex: 1, minWidth: 300 }}>
-                    <div style={styles.cardHeader}>
-                      <h3 style={styles.cardTitle}>按国家/地区统计</h3>
-                    </div>
-                    <div style={{ height: 250 }}>
-                      {stats.by_country?.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <PieChart>
-                            <Pie
-                              data={stats.by_country}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={80}
-                              label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
-                            >
-                              {stats.by_country.map((_: any, index: number) => (
-                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div style={styles.empty}>暂无数据</div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 按省份统计 */}
-                  <div style={{ ...styles.card, flex: 1, minWidth: 300 }}>
-                    <div style={styles.cardHeader}>
-                      <h3 style={styles.cardTitle}>按省份统计</h3>
-                    </div>
-                    <div style={{ height: 250 }}>
-                      {stats.by_region?.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <PieChart>
-                            <Pie
-                              data={stats.by_region}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={80}
-                              label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
-                            >
-                              {stats.by_region.map((_: any, index: number) => (
-                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div style={styles.empty}>暂无数据</div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 按城市统计 */}
-                  <div style={{ ...styles.card, flex: 1, minWidth: 300 }}>
-                    <div style={styles.cardHeader}>
-                      <h3 style={styles.cardTitle}>按城市统计</h3>
-                    </div>
-                    <div style={{ height: 250 }}>
-                      {stats.by_city?.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <PieChart>
-                            <Pie
-                              data={stats.by_city}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={80}
-                              label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
-                            >
-                              {stats.by_city.map((_: any, index: number) => (
-                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div style={styles.empty}>暂无数据</div>
-                      )}
-                    </div>
-                  </div>
+                  {renderUsageChart('按国家/地区统计', 'country', stats.by_country)}
+                  {renderUsageChart('按省份统计', 'region', stats.by_region)}
+                  {renderUsageChart('按城市统计', 'city', stats.by_city)}
                 </div>
 
                 {/* 系统统计 - 同一行 */}
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-                  {/* 按版本统计 */}
-                  <div style={{ ...styles.card, flex: 1, minWidth: 300 }}>
-                    <div style={styles.cardHeader}>
-                      <h3 style={styles.cardTitle}>按版本统计</h3>
-                    </div>
-                    <div style={{ height: 250 }}>
-                      {stats.by_app_version?.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <PieChart>
-                            <Pie
-                              data={stats.by_app_version}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={80}
-                              label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
-                            >
-                              {stats.by_app_version.map((_: any, index: number) => (
-                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div style={styles.empty}>暂无数据</div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 按操作系统统计 */}
-                  <div style={{ ...styles.card, flex: 1, minWidth: 300 }}>
-                    <div style={styles.cardHeader}>
-                      <h3 style={styles.cardTitle}>按操作系统统计</h3>
-                    </div>
-                    <div style={{ height: 250 }}>
-                      {stats.by_os?.length > 0 ? (
-                        <ResponsiveContainer width="100%" height={250}>
-                          <PieChart>
-                            <Pie
-                              data={stats.by_os}
-                              dataKey="value"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              outerRadius={80}
-                              label={({ name, percent }) => `${name} (${((percent || 0) * 100).toFixed(0)}%)`}
-                            >
-                              {stats.by_os.map((_: any, index: number) => (
-                                <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip />
-                            <Legend />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div style={styles.empty}>暂无数据</div>
-                      )}
-                    </div>
-                  </div>
+                  {renderUsageChart('按版本统计', 'app_version', stats.by_app_version)}
+                  {renderUsageChart('按操作系统统计', 'os', stats.by_os)}
                 </div>
 
                 {/* 最近使用记录 */}
@@ -1577,6 +1530,38 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 ) : (
                   <div style={styles.empty}>暂无数据</div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'usage_anonymous' && currentProject && (
+          <div style={styles.content}>
+            <div style={styles.contentHeader}>
+              <h2 style={styles.pageTitle}>匿名使用记录（{anonymousReportTotal}）</h2>
+              <button onClick={loadAnonymousReports} style={styles.primaryButton}>刷新</button>
+            </div>
+            <div style={styles.card}>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>公网 IP</th><th style={styles.th}>国家</th><th style={styles.th}>省/州</th>
+                      <th style={styles.th}>城市</th><th style={styles.th}>应用版本</th><th style={styles.th}>系统</th><th style={styles.th}>上报时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {anonymousReports.map((report) => (
+                      <tr key={report.id}>
+                        <td style={styles.td}>{report.public_ip || '-'}</td><td style={styles.td}>{report.country || '-'}</td>
+                        <td style={styles.td}>{report.region || '-'}</td><td style={styles.td}>{report.city || '-'}</td>
+                        <td style={styles.td}>{report.app_version || '-'}</td><td style={styles.td}>{[report.os_name, report.os_version].filter(Boolean).join(' ') || '-'}</td>
+                        <td style={styles.td}>{report.reported_at || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {anonymousReports.length === 0 && <div style={styles.empty}>暂无匿名上报记录</div>}
               </div>
             </div>
           </div>
