@@ -500,6 +500,10 @@ export default function Dashboard({ onLogout }: DashboardProps) {
     }
   }
 
+  const TableLongText = ({ value }: { value: string }) => (
+    <span title={value} style={styles.tableLongText}>{value || '-'}</span>
+  )
+
   // Detail row component for license detail modal
   const DetailRow = ({ label, value, mono = false }: { label: string, value: string, mono?: boolean }) => (
     <div style={{
@@ -1342,7 +1346,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                   </div>
                   <div style={styles.cardContent}>
                     {stats.recent_records?.length > 0 ? (
-                      <table style={styles.table}>
+                      <div style={styles.tableContainer}><table style={styles.table}>
                         <thead>
                           <tr>
                             <th style={styles.th}>机器码</th>
@@ -1355,7 +1359,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         <tbody>
                           {stats.recent_records.slice(0, 20).map((record: any, index: number) => (
                             <tr key={index} style={styles.tr}>
-                              <td style={styles.td}>{record.machine_code || '-'}</td>
+                              <td style={styles.td}><TableLongText value={record.machine_code || '-'} /></td>
                               <td style={styles.td}>{record.public_ip || '-'}</td>
                               <td style={styles.td}>{[record.country, record.region, record.city].filter(Boolean).join(' ') || '-'}</td>
                               <td style={styles.td}>
@@ -1372,6 +1376,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                           ))}
                         </tbody>
                       </table>
+                      </div>
                     ) : (
                       <div style={styles.empty}>暂无数据</div>
                     )}
@@ -1456,7 +1461,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               <div style={styles.cardContent}>
                 {stats?.recent_records?.length > 0 ? (
                   <>
-                    <table style={styles.table}>
+                    <div style={styles.tableContainer}><table style={styles.table}>
                       <thead>
                         <tr>
                           <th style={styles.th}>机器码</th>
@@ -1483,7 +1488,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                           })
                           .slice(0, 50).map((record: any, index: number) => (
                           <tr key={index} style={styles.tr}>
-                            <td style={styles.td}>{record.machine_code}</td>
+                            <td style={styles.td}><TableLongText value={record.machine_code || '-'} /></td>
                             <td style={styles.td}>{record.public_ip}</td>
                             <td style={styles.td}>{record.country}</td>
                             <td style={styles.td}>{record.region}</td>
@@ -1513,6 +1518,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         ))}
                       </tbody>
                     </table>
+                      </div>
                     <div style={styles.pagination}>
                       <div style={styles.paginationInfo}>
                         <span>每页</span>
@@ -1558,7 +1564,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               <button onClick={loadAnonymousReports} style={styles.primaryButton}>刷新</button>
             </div>
             <div style={styles.card}>
-              <div style={{ overflowX: 'auto' }}>
+              <div style={styles.tableContainer}>
                 <table style={styles.table}>
                   <thead>
                     <tr>
@@ -1657,7 +1663,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                   <div style={styles.loading}>加载中...</div>
                 ) : usageDetail.length > 0 ? (
                   <>
-                    <table style={styles.table}>
+                    <div style={styles.tableContainer}><table style={styles.table}>
                       <thead>
                         <tr>
                           <th style={styles.th}>ID</th>
@@ -1685,7 +1691,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                           .map((record: any, index: number) => (
                           <tr key={index} style={styles.tr}>
                             <td style={styles.td}>{record.id}</td>
-                            <td style={styles.td}>{record.machine_code}</td>
+                            <td style={styles.td}><TableLongText value={record.machine_code || '-'} /></td>
                             <td style={styles.td}>{record.public_ip}</td>
                             <td style={styles.td}>{record.country}</td>
                             <td style={styles.td}>{record.region}</td>
@@ -1706,6 +1712,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         ))}
                       </tbody>
                     </table>
+                      </div>
                     <div style={styles.pagination}>
                       <div style={styles.paginationInfo}>
                         <span>每页</span>
@@ -1762,7 +1769,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
               <div style={styles.card}>
                 <div style={styles.cardContent}>
                   {projects.length > 0 ? (
-                    <table style={styles.table}>
+                    <div style={styles.tableContainer}><table style={styles.table}>
                       <thead>
                         <tr>
                           <th style={styles.th}>名称</th>
@@ -1775,9 +1782,9 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                       <tbody>
                         {projects.map((p) => (
                           <tr key={p.id} style={styles.tr}>
-                            <td style={styles.td}>{p.name}</td>
+                            <td style={styles.td}><TableLongText value={p.name} /></td>
                             <td style={styles.td}>
-                              <code style={styles.code}>{p.code}</code>
+                              <code title={p.code} style={styles.code}>{p.code}</code>
                             </td>
                             <td style={styles.td}>
                               <span style={{
@@ -1811,6 +1818,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         ))}
                       </tbody>
                     </table>
+                      </div>
                   ) : (
                     <div style={styles.empty}>暂无项目，点击"新增项目"添加</div>
                   )}
@@ -1889,7 +1897,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     return matchSearch && matchType && matchSource && matchStatus
                   }).length > 0 ? (
                     <>
-                      <table style={styles.table}>
+                      <div style={styles.tableContainer}><table style={styles.table}>
                         <thead>
                           <tr>
                             <th style={styles.th}>许可证</th>
@@ -1917,7 +1925,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         }).map((k) => (
                           <tr key={k.id} style={styles.tr}>
                             <td style={styles.td}>
-                              <code style={styles.code}>{k.license_key}</code>
+                              <code title={k.license_key} style={{ ...styles.code, display: 'block', overflowX: 'auto', whiteSpace: 'nowrap', userSelect: 'text' }}>{k.license_key}</code>
                             </td>
                             <td style={styles.td}>
                               {k.license_type === 'year' ? '年度' : k.license_type === 'permanent' ? '永久' : k.license_type === 'custom' ? '自定义' : k.license_type === 'trial' ? '试用' : k.license_type}
@@ -1941,7 +1949,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                               </span>
                             </td>
                             <td style={styles.td}>
-                              <span style={{ fontSize: '14px', color: '#666', fontFamily: 'monospace' }}>
+                              <span title={k.machine_code || '-'} style={styles.tableLongText}>
                                 {k.machine_code || '-'}
                               </span>
                             </td>
@@ -1997,6 +2005,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                         ))}
                       </tbody>
                     </table>
+                      </div>
                     <div style={styles.pagination}>
                       <div style={styles.paginationInfo}>
                         <span>每页</span>
@@ -2067,7 +2076,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                   <h3 style={styles.cardTitle}>按类型统计</h3>
                 </div>
                 <div style={styles.cardContent}>
-                  <table style={styles.table}>
+                  <div style={styles.tableContainer}><table style={styles.table}>
                     <thead>
                       <tr>
                         <th style={styles.th}>类型</th>
@@ -2085,6 +2094,7 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             )}
@@ -2658,9 +2668,23 @@ const styles: Record<string, React.CSSProperties> = {
     color: '#888',
     marginTop: '8px'
   },
+  tableContainer: {
+    width: '100%',
+    overflowX: 'auto'
+  },
   table: {
     width: '100%',
+    minWidth: '720px',
+    tableLayout: 'fixed',
     borderCollapse: 'collapse'
+  },
+  tableLongText: {
+    display: 'block',
+    maxWidth: '100%',
+    overflowX: 'auto',
+    whiteSpace: 'nowrap',
+    userSelect: 'text',
+    fontFamily: 'monospace'
   },
   th: {
     textAlign: 'left',
