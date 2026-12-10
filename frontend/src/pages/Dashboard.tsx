@@ -18,7 +18,7 @@ interface Project {
 }
 
 export default function Dashboard({ onLogout }: DashboardProps) {
-  const [activeTab, setActiveTab] = useState<'generate' | 'key_list' | 'usage_stats' | 'keys_stats' | 'projects' | 'usage_list' | 'usage_detail' | 'usage_anonymous'>('generate')
+  const [activeTab, setActiveTab] = useState<'generate' | 'key_list' | 'usage_stats' | 'keys_stats' | 'projects' | 'usage_list' | 'usage_detail'>('generate')
   const [activeMenu, setActiveMenu] = useState<'license' | 'stats' | 'usage'>('license')
   const [licenseType, setLicenseType] = useState<'year' | 'permanent' | 'custom'>('year')
   const [customExpiry, setCustomExpiry] = useState('')
@@ -67,8 +67,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
   // Usage detail records
   const [usageDetail, setUsageDetail] = useState<any[]>([])
   const [isLoadingDetail, setIsLoadingDetail] = useState(false)
-  const [anonymousReports, setAnonymousReports] = useState<any[]>([])
-  const [anonymousReportTotal, setAnonymousReportTotal] = useState(0)
 
   // Usage list filter
   const [usageListFilter, setUsageListFilter] = useState({ machine_code: '', ip: '', country: '', region: '', city: '' })
@@ -379,22 +377,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
       setError('网络错误')
     } finally {
       setIsLoadingStats(false)
-    }
-  }
-
-  const loadAnonymousReports = async () => {
-    try {
-      const project = currentProject ? `?project=${encodeURIComponent(currentProject.code)}` : ''
-      const res = await fetch(`/api/license/stats/anonymous${project}`, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('admin_token')}` }
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setAnonymousReports(data.data.items || [])
-        setAnonymousReportTotal(data.data.total || 0)
-      }
-    } catch {
-      setError('获取匿名使用统计失败')
     }
   }
 
@@ -908,20 +890,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                     }}
                   >
                     使用汇总
-                  </button>
-                  <button
-                    onClick={() => {
-                      setActiveMenu('usage')
-                      setActiveTab('usage_anonymous')
-                      loadAnonymousReports()
-                    }}
-                    style={{
-                      ...styles.subMenuItem,
-                      backgroundColor: activeTab === 'usage_anonymous' ? 'white' : 'transparent',
-                      color: activeTab === 'usage_anonymous' ? '#667eea' : 'rgba(255,255,255,0.7)'
-                    }}
-                  >
-                    匿名使用记录
                   </button>
                   <button
                     onClick={() => {
@@ -1552,38 +1520,6 @@ export default function Dashboard({ onLogout }: DashboardProps) {
                 ) : (
                   <div style={styles.empty}>暂无数据</div>
                 )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'usage_anonymous' && currentProject && (
-          <div style={styles.content}>
-            <div style={styles.contentHeader}>
-              <h2 style={styles.pageTitle}>匿名使用记录（{anonymousReportTotal}）</h2>
-              <button onClick={loadAnonymousReports} style={styles.primaryButton}>刷新</button>
-            </div>
-            <div style={styles.card}>
-              <div style={styles.tableContainer}>
-                <table style={styles.table}>
-                  <thead>
-                    <tr>
-                      <th style={styles.th}>公网 IP</th><th style={styles.th}>国家</th><th style={styles.th}>省/州</th>
-                      <th style={styles.th}>城市</th><th style={styles.th}>应用版本</th><th style={styles.th}>系统</th><th style={styles.th}>上报时间</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {anonymousReports.map((report) => (
-                      <tr key={report.id}>
-                        <td style={styles.td}>{report.public_ip || '-'}</td><td style={styles.td}>{report.country || '-'}</td>
-                        <td style={styles.td}>{report.region || '-'}</td><td style={styles.td}>{report.city || '-'}</td>
-                        <td style={styles.td}>{report.app_version || '-'}</td><td style={styles.td}>{[report.os_name, report.os_version].filter(Boolean).join(' ') || '-'}</td>
-                        <td style={styles.td}>{report.reported_at || '-'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {anonymousReports.length === 0 && <div style={styles.empty}>暂无匿名上报记录</div>}
               </div>
             </div>
           </div>

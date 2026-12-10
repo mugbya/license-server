@@ -15,23 +15,8 @@ class UsageReport(BaseModel):
     os_version: str = ""
 
 
-class AnonymousUsageReport(BaseModel):
-    project: str
-    public_ip: str
-    country: str
-    region: str
-    city: str
-    app_version: str = ""
-    os_name: str = ""
-    os_version: str = ""
-
-
 class BatchReportRequest(BaseModel):
     reports: List[UsageReport]
-
-
-class AnonymousBatchReportRequest(BaseModel):
-    reports: List[AnonymousUsageReport]
 
 
 # Request models
