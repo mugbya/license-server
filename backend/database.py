@@ -560,6 +560,36 @@ async def get_trial_by_machine_code(machine_code: str, project: str = None) -> O
         return None
 
 
+async def get_automatic_license_by_machine_code(machine_code: str, project: str) -> Optional[dict]:
+    """Get an automatically issued trial or permanent license for a machine/project."""
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        async with db.execute(
+            """SELECT id, license_key, license_type, machine_code, bound, activated_at,
+                      expires_at, revoked, created_at, updated_at
+               FROM license_keys
+               WHERE machine_code = ? AND project = ?
+                 AND license_type IN ('trial', 'permanent')
+               ORDER BY id DESC LIMIT 1""",
+            (machine_code, project)
+        ) as cursor:
+            row = await cursor.fetchone()
+
+        if row:
+            return {
+                "id": row[0],
+                "license_key": row[1],
+                "license_type": row[2],
+                "machine_code": row[3],
+                "bound": row[4],
+                "activated_at": row[5],
+                "expires_at": row[6],
+                "revoked": row[7],
+                "created_at": row[8],
+                "updated_at": row[9]
+            }
+        return None
+
+
 async def activate_license(license_key: str, machine_code: str) -> dict:
     """Activate a license key using the short license code.
 

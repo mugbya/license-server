@@ -9,6 +9,7 @@ from models import (
 from pydantic import BaseModel
 from dependencies import verify_token
 import database as db
+from config import PERMANENT_LICENSE_PROJECTS
 import logging
 
 router = APIRouter()
@@ -226,54 +227,54 @@ async def get_trial(request: Request, machine_code: str, project: str = "zupu"):
         _trial_ip_counter[client_ip] = (today, ip_count + 1)
 
     try:
-        # Check if machine already has a trial license (within this project)
-        existing_trial = await db.get_trial_by_machine_code(machine_code, project)
-        if existing_trial:
-            # Revoke other licenses for this machine (except the trial),
-            # 只吊销同项目的其他授权，不影响同一机器上其他产品的授权
-            await db.revoke_other_licenses(machine_code, existing_trial["license_key"], project)
-            # Re-activate the existing trial license (this will unbind other licenses for this machine)
-            activate_result = await db.activate_license(existing_trial["license_key"], machine_code)
+        permanent_project = project in PERMANENT_LICENSE_PROJECTS
+        license_type = "permanent" if permanent_project else "trial"
+
+        # Reuse an automatically issued license for this machine/project.
+        existing_license = await db.get_automatic_license_by_machine_code(machine_code, project)
+        if existing_license:
+            # Preserve licenses issued before the project was added to the permanent allowlist.
+            await db.revoke_other_licenses(machine_code, existing_license["license_key"], project)
+            activate_result = await db.activate_license(existing_license["license_key"], machine_code)
             if not activate_result.get("success"):
                 logger.error(f"Trial activation failed: {activate_result.get('error')}")
-                raise HTTPException(status_code=500, detail=activate_result.get("error", "Failed to reactivate trial license"))
-            await db.log_usage(machine_code, "trial_reuse", existing_trial["license_key"], client_ip)
+                raise HTTPException(status_code=500, detail=activate_result.get("error", "Failed to reactivate license"))
+            await db.log_usage(machine_code, "trial_reuse", existing_license["license_key"], client_ip)
             return {
                 "success": True,
                 "data": {
-                    "license_key": existing_trial["license_key"],  # Short format for display
-                    "auth_code": activate_result.get("auth_code"),  # RSA encrypted for client verification
-                    "license_type": existing_trial["license_type"],
+                    "license_key": existing_license["license_key"],
+                    "auth_code": activate_result.get("auth_code"),
+                    "license_type": existing_license["license_type"],
                     "activated_at": activate_result.get("activated_at"),
                     "expires_at": activate_result.get("expires_at"),
                     "is_existing": True
                 }
             }
 
-        # Create new trial license
-        # Step 1: Create short license key in database
-        result = await db.create_license_key("trial", project)
+        # Create a trial or permanent license according to the project allowlist.
+        result = await db.create_license_key(license_type, project)
 
         if not result.get("success"):
             logger.error(f"Trial creation failed: {result.get('error')}")
-            raise HTTPException(status_code=500, detail=result.get("error", "Failed to create trial license"))
+            raise HTTPException(status_code=500, detail=result.get("error", "Failed to create license"))
 
-        trial_key = result.get("license_key")
+        license_key = result.get("license_key")
 
-        # Step 2: Activate with machine code (this will unbind other licenses for this machine)
-        activate_result = await db.activate_license(trial_key, machine_code)
+        # Activate with machine code (this will unbind other licenses for this machine).
+        activate_result = await db.activate_license(license_key, machine_code)
         if not activate_result.get("success"):
             logger.error(f"Trial activation failed: {activate_result.get('error')}")
-            raise HTTPException(status_code=500, detail="Failed to activate trial license")
+            raise HTTPException(status_code=500, detail="Failed to activate license")
 
-        await db.log_usage(machine_code, "trial_create", trial_key, client_ip)
+        await db.log_usage(machine_code, "trial_create", license_key, client_ip)
 
         return {
             "success": True,
             "data": {
-                "license_key": trial_key,  # Short format for display
-                "auth_code": activate_result.get("auth_code"),  # RSA encrypted for client verification
-                "license_type": "trial",
+                "license_key": license_key,
+                "auth_code": activate_result.get("auth_code"),
+                "license_type": license_type,
                 "activated_at": activate_result.get("activated_at"),
                 "expires_at": activate_result.get("expires_at"),
                 "is_existing": False
